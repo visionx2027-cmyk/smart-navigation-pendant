@@ -1,29 +1,30 @@
-"""
-Extracted, importable core of face recognition — no camera, no loop.
-face_recognition_module/main.py is untouched and still works standalone.
-"""
 import os, cv2, time, pickle, numpy as np, face_recognition
 from collections import deque, Counter
 
 KNOWN_FACES_DIR = "face_recognition_module/known_faces"
 ENCODINGS_PATH = os.path.join(KNOWN_FACES_DIR, "encodings.pkl")
 
-TOLERANCE = 0.58
+TOLERANCE = 0.62
 K_NEIGHBORS = 7
 MIN_VOTE_FRACTION = 0.55
 MARGIN_THRESHOLD = 0.03
 SMOOTHING_WINDOW = 6
-CONSISTENCY_REQUIRED = 4
-ANNOUNCE_COOLDOWN_SEC = 8.0
+CONSISTENCY_REQUIRED = 1
+ANNOUNCE_COOLDOWN_SEC = 3.0
 DIRECTION_LEFT_BOUND = 0.40
 DIRECTION_RIGHT_BOUND = 0.60
 DIRECTION_SMOOTHING_WINDOW = 4
 DIRECTION_CONSISTENCY_REQUIRED = 3
 RECOGNITION_JITTERS = 1
 DETECTION_MODEL = "hog"
-UPSAMPLE_TIMES = 1
+UPSAMPLE_TIMES = 2
 ENCODING_MODEL = "large"
 EXPECTED_ENCODING_LENGTH = 128
+MAX_MISSES = 3  # tolerate a few empty detections before dropping a track
+
+DEBUG_FACE_PIPELINE = True
+DEBUG_SAVE_FIRST_FRAME = True
+_debug_frame_saved = False
 
 
 def apply_clahe(bgr_frame):
@@ -50,12 +51,18 @@ def load_database():
                 encodings.append(arr)
     if not encodings:
         raise ValueError(f"No valid encodings in {ENCODINGS_PATH}.")
+    if DEBUG_FACE_PIPELINE:
+        print(f"[face debug] loaded {len(encodings)} encodings for names: {set(names)}")
     return np.array(names), np.stack(encodings)
 
 
 def identify_face(face_encoding, known_names, known_encodings):
     distances = face_recognition.face_distance(known_encodings, face_encoding)
     eligible_idx = np.where(distances <= TOLERANCE)[0]
+    if DEBUG_FACE_PIPELINE:
+        best_idx = int(np.argmin(distances))
+        print(f"[face debug] closest match: {known_names[best_idx]} "
+              f"(distance={distances[best_idx]:.3f}, tolerance={TOLERANCE})")
     if eligible_idx.size == 0:
         return None
     eligible_sorted = eligible_idx[np.argsort(distances[eligible_idx])]
@@ -64,12 +71,18 @@ def identify_face(face_encoding, known_names, known_encodings):
     vote_counts = Counter(top_k_names)
     winner, winner_votes = vote_counts.most_common(1)[0]
     if winner_votes / len(top_k_idx) < MIN_VOTE_FRACTION:
+        if DEBUG_FACE_PIPELINE:
+            print(f"[face debug] rejected: vote fraction "
+                  f"{winner_votes}/{len(top_k_idx)} below MIN_VOTE_FRACTION={MIN_VOTE_FRACTION}")
         return None
     winner_best_dist = float(np.min(distances[known_names == winner]))
     other_mask = known_names != winner
     if np.any(other_mask):
         runner_up_best_dist = float(np.min(distances[other_mask]))
         if (runner_up_best_dist - winner_best_dist) < MARGIN_THRESHOLD:
+            if DEBUG_FACE_PIPELINE:
+                print(f"[face debug] rejected: margin "
+                      f"{runner_up_best_dist - winner_best_dist:.3f} below MARGIN_THRESHOLD={MARGIN_THRESHOLD}")
             return None
     return winner
 
@@ -91,10 +104,16 @@ class FaceTrack:
         self.direction_history = deque(maxlen=DIRECTION_SMOOTHING_WINDOW)
         self.last_announced = None
         self.last_announced_time = 0.0
+        self.misses = 0
 
-    def update_center(self, center): self.center = center
-    def push_result(self, name): self.history.append(name)
-    def push_direction(self, d): self.direction_history.append(d)
+    def update_center(self, center):
+        self.center = center
+
+    def push_result(self, name):
+        self.history.append(name)
+
+    def push_direction(self, d):
+        self.direction_history.append(d)
 
     def stable_name(self):
         if len(self.history) < CONSISTENCY_REQUIRED:
@@ -129,10 +148,14 @@ class SimpleTracker:
     def match(self, centers):
         assigned = {}
         unused = set(self.tracks.keys())
+
         for i, center in enumerate(centers):
             best_id, best_dist = None, None
             for tid in unused:
-                d = np.hypot(center[0] - self.tracks[tid].center[0], center[1] - self.tracks[tid].center[1])
+                d = np.hypot(
+                    center[0] - self.tracks[tid].center[0],
+                    center[1] - self.tracks[tid].center[1],
+                )
                 if best_dist is None or d < best_dist:
                     best_dist, best_id = d, tid
             if best_id is not None and best_dist <= self.max_distance_px:
@@ -144,9 +167,15 @@ class SimpleTracker:
                 self.tracks[self.next_id] = new_track
                 assigned[i] = new_track
                 self.next_id += 1
+
         for tid in list(self.tracks.keys()):
-            if self.tracks[tid] not in assigned.values():
-                del self.tracks[tid]
+            if tid not in assigned.values():
+                self.tracks[tid].misses += 1
+                if self.tracks[tid].misses > MAX_MISSES:
+                    del self.tracks[tid]
+            else:
+                self.tracks[tid].misses = 0
+
         return assigned
 
 
@@ -156,10 +185,28 @@ _tracker = SimpleTracker()
 
 def process_face_frame(frame, frame_width=640):
     """Returns list of dicts: {name_or_Unknown, direction, should_announce}."""
+    global _debug_frame_saved
+
     processed = apply_clahe(frame)
     rgb = cv2.cvtColor(processed, cv2.COLOR_BGR2RGB)
-    face_locations = face_recognition.face_locations(rgb, number_of_times_to_upsample=UPSAMPLE_TIMES, model=DETECTION_MODEL)
-    face_encodings = face_recognition.face_encodings(rgb, known_face_locations=face_locations, num_jitters=RECOGNITION_JITTERS, model=ENCODING_MODEL)
+    rgb = np.ascontiguousarray(rgb, dtype=np.uint8)
+
+    if DEBUG_SAVE_FIRST_FRAME and not _debug_frame_saved:
+        cv2.imwrite("debug_raw_input_frame.jpg", frame)
+        cv2.imwrite("debug_rgb_fed_to_facerec.jpg", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+        _debug_frame_saved = True
+        print("[face debug] saved debug_raw_input_frame.jpg and debug_rgb_fed_to_facerec.jpg")
+
+    face_locations = face_recognition.face_locations(
+        rgb, number_of_times_to_upsample=UPSAMPLE_TIMES, model=DETECTION_MODEL
+    )
+
+    if DEBUG_FACE_PIPELINE:
+        print(f"[face debug] face_locations found: {len(face_locations)}")
+
+    face_encodings = face_recognition.face_encodings(
+        rgb, known_face_locations=face_locations, num_jitters=RECOGNITION_JITTERS, model=ENCODING_MODEL
+    )
     centers = [((l + r) // 2, (t + b) // 2) for (t, r, b, l) in face_locations]
     tracks = _tracker.match(centers)
 

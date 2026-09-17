@@ -1,10 +1,7 @@
-"""Extracted, importable OCR — no camera, no loop, no keypress wait."""
-import easyocr
-
-reader = easyocr.Reader(['en'])
-
+import cv2
+import pytesseract
 
 def read_text_from_frame(frame):
-    results = reader.readtext(frame)
-    text = " ".join([t for (_, t, c) in results if c > 0.2])
+    rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+    text = pytesseract.image_to_string(rgb_frame).strip()
     return text if text else None
