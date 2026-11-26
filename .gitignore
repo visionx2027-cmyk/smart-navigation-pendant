@@ -4,3 +4,38 @@ __pycache__/
 
 *.pt
 !object_detection/yolov8m.pt
+# Virtual environment
+venv/
+
+# Backup files
+*.bak
+*.bak_*
+*.before_*
+*_backup.py
+
+# Debug and temporary images
+debug_*.jpg
+enhanced_preview.jpg
+focus_test*.jpg
+test.jpg
+visionx_test*.jpg
+visionx_test2.jpg
+
+# Python cache
+**/__pycache__/
+
+# Debug and test images
+**/debug_*.jpg
+**/sample_images/
+
+# Backup files
+*.bak*
+*.backup
+*.before_*
+*.bak_extras
+
+# Temporary test images
+doorway_detection/*test*.jpg
+doorway_detection/raw_doorway.jpg
+doorway_detection/doorway_640.jpg
+doorway_detection/doorway_postprocessed.jpg

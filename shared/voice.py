@@ -1,8 +1,7 @@
 import socket
 
-LAPTOP_IP = "127.0.0.1"
-LAPTOP_PORT = 15005
-
+LAPTOP_IP = "10.73.10.157"
+LAPTOP_PORT = 5005
 
 def speak(text):
     """Send text through SSH tunnel to laptop TTS server."""

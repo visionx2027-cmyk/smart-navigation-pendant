@@ -12,7 +12,7 @@ not this file's. This file only answers WHAT and WHERE.
 from ultralytics import YOLO
 from collections import deque
 
-model = YOLO("yolov8s.pt")
+model = YOLO("yolo26s.pt")
 
 LEFT_ZONE_END = 1 / 3
 RIGHT_ZONE_START = 2 / 3
@@ -37,17 +37,17 @@ LABEL_DISPLAY_NAME = {
 # misclassifications (train/tie/cat) out WITHOUT hiding real classes --
 # it's a confidence filter, not a class allowlist.
 CONF_THRESHOLDS = {
-    "person": 0.35,
-    "car": 0.4,
-    "bus": 0.4,
-    "motorcycle": 0.4,
-    "bicycle": 0.4,
+    "person": 0.50,
+    "car": 0.45,
+    "bus": 0.45,
+    "motorcycle": 0.45,
+    "bicycle": 0.45,
 }
-DEFAULT_CONF = 0.45
 
-# Print every raw detection + confidence before filtering, so you can
-# verify what the model actually sees during your review demo.
-DEBUG_PRINT_RAW_DETECTIONS = False
+DEFAULT_CONF = 0.50
+
+DEBUG_PRINT_RAW_DETECTIONS = True
+
 
 size_history = {}
 detection_cache = {}
